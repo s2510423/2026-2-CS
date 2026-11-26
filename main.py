@@ -28,8 +28,8 @@ M_etc = {
     63  : '0'   ,
     76  : '?'   ,
     85  : '.'   ,
-    95  : "'"   ,
-    96  : '-'   ,
+    94  : "'"   ,
+    97  : '-'   ,
     109 : ')'   ,
     115 : ','   ,
     120 : ':'   ,
@@ -65,25 +65,25 @@ class Display: #으흐흐흐 출처불명입니다 히히히
     # enable
     DT      = 0b0001
     # data
-    CLEAR   = bytes([0b00000001]) # Requires 2ms(2000 us) of Delay.
+    CLEAR   = 0b00000001 # Requires 2ms(2000 us) of Delay.
     # clearDisplay
-    FUNC    = bytes([0b00101000])
+    FUNC    = 0b00101000
     # functionInitializetaion: 4-bit, 2-line, 5*8dot-font
-    ENTRY   = bytes([0b00000110])
+    ENTRY   = 0b00000110
     # entryModeSet: left to right
-    CURSOR_W= bytes([0b00001111])
+    CURSOR_W= 0b00001111
     # displayAndCursorSet: display-on, cursor-on,  cursor-block-blink-on
-    CURSOR_R= bytes([0b00001100])
+    CURSOR_R= 0b00001100
     # displayAndCursorSet: display-on, cursor-off, cursor-block-blink-off
-    LINE1   = bytes([0b10000000])
+    LINE1   = 0b10000000
     # moveToLine1
-    LINE2   = bytes([0b11000000])
+    LINE2   = 0b11000000
     # moveToLine2
-    SPACE   = bytes([0b00010100])
+    SPACE   = 0b00010100
     # goToNextColon
-    BACK    = bytes([0b00010000])
+    BACK    = 0b00010000
     # goToPreviousColon
-    INIT    = (CLEAR, ENTRY, FUNC)
+    INIT    = (0x33, 0x32, FUNC, ENTRY, CLEAR)
     
     def __init__(self):
         self.offset = 0
@@ -94,10 +94,11 @@ class Display: #으흐흐흐 출처불명입니다 히히히
         while len(microbit.i2c.scan()) != 1: microbit.sleep(100)
         self.addr = microbit.i2c.scan()[0]
         self.init()
-    def write(self,character,is_data=True,wait=5):
+    def write(self,character,is_data=True,wait=10):
         if isinstance(character,bytes) or isinstance(character,bytearray):
             character = int(character[0])
         if character < 0 or character > 256: raise ValueError
+        if character == self.CLEAR: wait = 1500
         byte = (
             character & 0b11110000,
             (character & 0b1111) << 4
@@ -111,8 +112,7 @@ class Display: #으흐흐흐 출처불명입니다 히히히
             time.sleep_us(wait)
     def init(self): 
         self.buffer = bytearray()
-        self.write(self.INIT[0],False,2000)
-        for cmd in self.INIT[1:]: self.write(cmd,False)
+        for cmd in self.INIT: self.write(cmd,False)
     def cursor(self,RW:bool=True):
         self.init()
         if RW: self.write(self.CURSOR_R,False) 
@@ -128,14 +128,14 @@ class Display: #으흐흐흐 출처불명입니다 히히히
             self.write(digit,is_data)
     def move(self,toRight=True,RW=True):
         self.offset += (-1+(2*toRight))*16
-        if self.offset<0: self.offset += 16
-        if self.offset>len(self.buffer): self.offset -= 16
+        if self.offset<=0: self.offset += 16
+        if self.offset>=len(self.buffer): self.offset -= 16
         self.print(self.buffer, RW, encoded=True)
     def handshake(self,send=True): 
         wave = ((9,8,7,8,9),(8,7,6,7,8),(7,6,5,6,7),(8,7,6,7,8),(9,8,7,8,9))
         result = str()
         for i in wave: 
-            for j in i: result += str((j+self.a+(-1*int(send)))%10)
+            for j in i: result += str(((j*(-2+1*int(send))+self.a)%10))
             result += ':'
         microbit.display.show(microbit.Image(result))
         microbit.sleep(15)  
@@ -147,7 +147,7 @@ class Buffer:
     def add(self,bit:bool): 
         if self.digit <= 128:
             self.digit = (self.digit << 1) | int(bit)
-        else: self.digit = None
+        else: self.digit = 0b1
         return self.digit
     def newDigit(self):
         digit = Morse[self.digit]
@@ -162,15 +162,16 @@ class Buffer:
         return bytes([Morse[digit] for digit in string])
 class Button: 
     NOPE =  0b00
+    DOWN =  0b10
     SHRT =  0b01
     LONG =  0b11
-    cmd = [NOPE,LONG,SHRT,LONG]
-    def __init__(self,func=microbit.button_a.is_pressed,thres:int=2000):
-        self.state = [print,print]
+    cmd = [NOPE,NOPE,SHRT,LONG]
+    def __init__(self,func=microbit.button_a.is_pressed,thres:int=400):
+        self.state = [self.NOPE,self.NOPE]
         self.pressedTime = 0
         self.clockTime = time.ticks_ms()
         self.func = func
-        self.thres = thres  
+        self.thres = thres
     def update(self):
         state = self.func()
         if self.thres <= 0: raise ValueError 
@@ -185,6 +186,7 @@ class Button:
         self.update()
         if   self.state == [self.LONG,self.SHRT]:   return self.LONG
         elif self.state == [self.NOPE,self.SHRT]:   return self.SHRT
+        elif self.state == [self.LONG,self.LONG]:   return self.DOWN
         else:                                       return self.NOPE
 class Controller:
     N = 0b000
@@ -202,10 +204,8 @@ class Controller:
     | nl | 0b0011 | 3  |  LB |
     | sn | 0b0100 | 4  |  SA |
     | ss | 0b0101 | 5  |  NO |
-    | sl | 0b0111 | 7  |  AB |
+    | dd | 0b1010 | 10 |  AB |
     | ln | 0b1100 | 12 |  LA |
-    | ls | 0b1101 | 13 |  AB |
-    | ll | 0b1111 | 15 |  AB |
     |____|________|____|_____|
     """
     LUT_RAW = (
@@ -216,15 +216,16 @@ class Controller:
         S|A,    #04
         N,      #05
         N,      #06
-        L|A|B,  #07
+        N,      #07
         N,      #08
         N,      #09
-        N,      #10
+        L|A|B,  #10
         N,      #11
         L|A,    #12
-        L|A|B,  #13
+        N,      #13
         N,      #14
-        L|A|B   #15
+        N,      #15
+        N       #16
     )
     def __init__(self):
         self.a, self.b = Button(),Button(microbit.button_b.is_pressed)
@@ -252,55 +253,58 @@ class Status:
         self.machine, self.controller, self.buffer, self.display, self.radio = machine, controller, buffer, display, radio
     def wait(self,waitingTime):
         self.currentTime = time.ticks_ms()
-        if time.ticks_diff(self.clockTime,self.currentTime)>=waitingTime: 
-            self.clockTime = self.  currentTime
+        if time.ticks_diff(self.currentTime,self.clockTime)>=waitingTime: 
+            self.clockTime = self.currentTime
             return True
         return False
     def toWait(self): 
         self.reset = True
         self.clockTime = time.ticks_ms()
-    def n (self):               #대기
-        if self.reset and self.wait(3000): 
+    def n(self, string=None):               #대기
+        if self.reset and self.wait(6000): 
             self.display.init()
+            if string: self.display.print(string)
             self.reset = False
             return True
+    def enter(self): pass
     def __call__(self,prev,n,sb,lb,sa,la,ab):
         if not self.activated:
             self.controller.lut(n,sb,lb,sa,la,ab)
             prev.activated = False
             self.activated = True
             self.display.init()
+            self.enter()
         result = self.controller()()
         if result is None: result = self
         return result
 class Idle      (Status):
+    def enter(self): self.display.print('Brainless  Morse  Communicator  ')
     def n (self):               #수신 대기
-        super().n()
+        super().n('Brainless  Morse  Communicator  ')
         if self.radio.receive() == self.machine.REQ: return self.machine.getRequest(self)
     sb_string = center("Radio Group +1",16)
-    def sb(self):               #주파수 올리기
-        self.radio.config(True)
-        string = self.sb_string + center(("Current Group: "+str(self.radio.group)),16)
+    def sb(self):               #주파수 내리기
+        self.radio.config(False)
+        string = self.sa_string + center(("CurrentGroup:"+str(self.radio.group)),16)
         self.display.print(string)
         self.toWait()
-
     def lb(self):               #발신시작
         self.display.init()
         return self.machine.send
     sa_string = center("Radio Group -1",16)
-    def sa(self):               #주파수 내리기
-        self.radio.config(False)
-        string = self.sa_string + center(("Current Group: "+str(self.radio.group)),16)
+    def sa(self):               #주파수 올리기
+        self.radio.config(True)
+        string = self.sb_string + center(("CurrentGroup:"+str(self.radio.group)),16)
         self.display.print(string)
         self.toWait()
     def la(self):               #발신시작
         return self.lb()
-    def ab(self):               #발신시작
-        return self.lb()
+    def ab(self):               #수신 대기
+        return self.n()
     def __call__(self,prev:Status):
         return super().__call__(prev,self.n,self.sb,self.lb,self.sa,self.la,self.ab)
 class GetRequest(Status):
-    def n (self):               #알림벨 노출 #TODO
+    def n (self):               #알림벨 노출
         self.display.handshake(False)
         if super().n(): return self.machine.idle
     sb_string = center("[Rejected]",16)
@@ -332,17 +336,21 @@ class Receive   (Status):
     def ab(self):               #종료
         return self.lb()
     def __call__(self,prev:Status):
+        result = super().__call__(prev,self.n,self.sb,self.lb,self.sa,self.la,self.ab)
         digits = self.radio.receive()
-        if digits is not None: self.display.print(digits)
-        return super().__call__(prev,self.n,self.sb,self.lb,self.sa,self.la,self.ab)
+        if digits is not None: 
+            self.digits = digits
+            self.display.print(self.digits)
+        return result
 class Send      (Status):
+    def enter(self): self.display.cursor(False)
     def sb(self):               #선 입력
         self.buffer.add(True)
     def lb(self):               #다음 글자
         self.buffer.newDigit()
-        self.display.print(self.buffer.string,False)
-        lines = len(self.buffer.string)//16
-        for _ in range(lines): self.display.move(True,False)
+        if len(self.buffer.string) >= 32: window = -32
+        else: window = 0
+        self.display.print(self.buffer.string[window:],False)
     def sa(self):               #점 입력
         self.buffer.add(False)
     def la(self):               #다음 글자
@@ -350,7 +358,7 @@ class Send      (Status):
     def ab(self):               #작성 완료 및 발신
         self.lb()
         self.radio.send(self.machine.REQ)
-        self.display.print("Waiting for ACK Sign...")
+        self.display.print("Waiting for     ACK Sign...")
         while True: 
             self.display.handshake()
             get = self.radio.receive()
@@ -388,7 +396,7 @@ class Machine:
         self.receive    = Receive   ( self, self.controller,self.buffer,self.display,self.radio )
         self.send       = Send      ( self, self.controller,self.buffer,self.display,self.radio )
         self.state = [self.idle, self.idle, self.idle]
-        
+
     def loop(self):
         while True: 
             self.state[0] = self.state[1](self.state[2])
